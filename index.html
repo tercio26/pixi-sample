@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Isometric Vue & Pixi.js (CDN)</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #222;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            height: 100vh;
+        }
+        h1 {
+            margin: 20px 0;
+            text-shadow: 2px 2px 4px #000;
+        }
+        #app-container {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            border: 2px solid #555;
+            box-shadow: 0 0 15px rgba(0, 0, 0, 0.5);
+        }
+        canvas {
+            display: block;
+        }
+        .dialogue-box {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 80%;
+            max-width: 400px;
+            background-color: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 15px;
+            border-radius: 8px;
+            text-align: center;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
+            z-index: 100;
+        }
+        .dialogue-box button {
+            margin-top: 10px;
+            padding: 8px 15px;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 1em;
+        }
+        .dialogue-box button:hover {
+            background-color: #45a049;
+        }
+    </style>
+</head>
+<body>
+    <h1> Isometric</h1>
+    <div id="app-container">
+        </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/vue@3.4.31/dist/vue.global.prod.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/8.12.0/pixi.min.js"></script>
+
+    <script>
+        const { createApp, ref, onMounted, onUnmounted, nextTick } = Vue;
+        const { Assets, Sprite, Application, Container, Ticker } = PIXI;
+
+        const TILE_WIDTH = 64;
+        const TILE_HEIGHT = 32;
+        const PLAYER_SPEED = 3; // Pixels per frame
+
+        // Hàm chuyển đổi tọa độ isometric
+        function isoToScreen(isoX, isoY) {
+            const screenX = (isoX - isoY) * (TILE_WIDTH / 2);
+            const screenY = (isoX + isoY) * (TILE_HEIGHT / 2);
+            return { x: screenX, y: screenY };
+        }
+        function screenToIso(screenX, screenY) {
+            const tempX = screenX / (TILE_WIDTH / 2);
+            const tempY = screenY / (TILE_HEIGHT / 2);
+            const isoX = (tempX + tempY) / 2;
+            const isoY = (tempY - tempX) / 2;
+            return { x: isoX, y: isoY };
+        }
+
+        const app = createApp({
+            setup() {
+                const gameContainerRef = ref(null);
+                const isDialogueVisible = ref(false);
+                const dialogueMessage = ref('');
+                const player = ref({ isoX: 0, isoY: 0 });
+
+                const npcDialogues = [
+                    "Chào mừng bạn đến với thế giới isometric này!",
+                    "Thật tuyệt vời khi có bạn ở đây.",
+                    "Hôm nay, hãy cùng nhau khám phá nhé!",
+                ];
+                let dialogueIndex = 0;
+
+                let pixiApp;
+                let playerSprite, npcSprite;
+                let targetPos = null;
+
+                const setupGame = async () => {
+                    pixiApp = new Application();
+                    await pixiApp.init({
+                        width: 800,
+                        height: 600,
+                        backgroundColor: 0x1a1a1a,
+                        resolution: window.devicePixelRatio || 1,
+                        antialias: true,
+                    });
+                    
+                    document.querySelector('#app-container').appendChild(pixiApp.canvas);
+
+                    // Load assets
+                    const assets = await Assets.load([
+                        './assets/player.png',
+                        './assets/npc.png',
+                        './assets/grass.png'
+                    ]);
+
+                    const mainContainer = new Container();
+                    mainContainer.x = pixiApp.canvas.width / 2;
+                    mainContainer.y = pixiApp.canvas.height / 4;
+                    pixiApp.stage.addChild(mainContainer);
+
+                    // Build map
+                    const mapWidth = 10;
+                    const mapHeight = 10;
+                    for (let y = 0; y < mapHeight; y++) {
+                        for (let x = 0; x < mapWidth; x++) {
+                            const grass = new Sprite(assets['./assets/grass.png']);
+                            const screenPos = isoToScreen(x, y);
+                            grass.position.set(screenPos.x, screenPos.y);
+                            grass.anchor.set(0.5, 0.5);
+                            mainContainer.addChild(grass);
+                        }
+                    }
+
+                    // Add player and NPC
+                    playerSprite = new Sprite(assets['./assets/player.png']);
+                    playerSprite.anchor.set(0.5, 0.9);
+                    const playerScreenPos = isoToScreen(player.value.isoX, player.value.isoY);
+                    playerSprite.position.set(playerScreenPos.x, playerScreenPos.y);
+                    mainContainer.addChild(playerSprite);
+
+                    const npcIsoPos = { x: 5, y: 3 };
+                    const npcScreenPos = isoToScreen(npcIsoPos.x, npcIsoPos.y);
+                    npcSprite = new Sprite(assets['./assets/npc.png']);
+                    npcSprite.anchor.set(0.5, 0.9);
+                    npcSprite.position.set(npcScreenPos.x, npcScreenPos.y);
+                    mainContainer.addChild(npcSprite);
+                    
+                    // Interaction logic
+                    pixiApp.canvas.addEventListener('pointerdown', (e) => {
+                        const localPos = mainContainer.toLocal({ x: e.offsetX, y: e.offsetY });
+                        const clickedIsoPos = screenToIso(localPos.x, localPos.y);
+                        targetPos = {
+                            isoX: Math.round(clickedIsoPos.x),
+                            isoY: Math.round(clickedIsoPos.y)
+                        };
+                    });
+
+                    // Game Loop
+                    pixiApp.ticker.add(() => {
+                        if (targetPos) {
+                            const targetScreenPos = isoToScreen(targetPos.isoX, targetPos.isoY);
+                            const currentScreenPos = playerSprite.position;
+
+                            const dx = targetScreenPos.x - currentScreenPos.x;
+                            const dy = targetScreenPos.y - currentScreenPos.y;
+                            const distance = Math.sqrt(dx * dx + dy * dy);
+
+                            if (distance < PLAYER_SPEED) {
+                                playerSprite.position.set(targetScreenPos.x, targetScreenPos.y);
+                                player.value.isoX = targetPos.isoX;
+                                player.value.isoY = targetPos.isoY;
+                                targetPos = null;
+
+                                // Check for NPC interaction
+                                const distToNpcX = Math.abs(player.value.isoX - npcIsoPos.x);
+                                const distToNpcY = Math.abs(player.value.isoY - npcIsoPos.y);
+                                if (distToNpcX <= 1 && distToNpcY <= 1 && (distToNpcX !== 0 || distToNpcY !== 0)) {
+                                    showDialogue();
+                                }
+                            } else {
+                                playerSprite.x += (dx / distance) * PLAYER_SPEED;
+                                playerSprite.y += (dy / distance) * PLAYER_SPEED;
+                            }
+                        }
+                    });
+                };
+                
+                const showDialogue = () => {
+                    dialogueMessage.value = npcDialogues[dialogueIndex];
+                    isDialogueVisible.value = true;
+                    dialogueIndex = (dialogueIndex + 1) % npcDialogues.length;
+                };
+
+                const hideDialogue = () => {
+                    isDialogueVisible.value = false;
+                };
+
+                onMounted(setupGame);
+                
+                onUnmounted(() => {
+                    if (pixiApp) {
+                        pixiApp.destroy(true, { children: true, texture: true, baseTexture: true });
+                    }
+                });
+
+                return {
+                    isDialogueVisible,
+                    dialogueMessage,
+                    hideDialogue,
+                };
+            },
+            template: `
+                <div ref="gameContainer" class="game-canvas-container"></div>
+                <div v-if="isDialogueVisible" class="dialogue-box">
+                    <p>{{ dialogueMessage }}</p>
+                    <button @click="hideDialogue">Đóng</button>
+                </div>
+            `
+        });
+
+        app.mount('#app-container');
+    </script>
+</body>
+</html>
